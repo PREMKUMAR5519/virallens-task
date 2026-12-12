@@ -20,3 +20,17 @@ key could see and sent one request to each candidate. Results:
 
 Lesson: an LLM's knowledge of *other* LLMs' catalogues is always stale. Model ids are env
 vars, defaults are the ones measured above, and the README tells reviewers how to re-check.
+
+### 2. Assumed the free tier was generous (caught in browser testing, not in code review)
+Claude picked `gemini-3.5-flash` after measuring latency, and never questioned its daily quota.
+Twenty requests into the day the UI showed a raw 429: the free tier allows **20 requests per
+day** on that model (it shares the `gemini-3.6-flash` bucket). Every unit test and curl check
+had passed; only using the product like a reviewer would surfaced it. Fixes that came out of it:
+
+- a fallback chain (`GEMINI_FALLBACK_MODELS`) that remembers which model is exhausted and for how
+  long, so the product degrades to the lite model instead of failing;
+- the chat error path now shows a sentence a person can act on instead of the provider's JSON;
+- the README lists quota exhaustion as the number one operational risk.
+
+Lesson: when the limiting factor is an external quota, test with the real volume of a real
+session before calling anything done.

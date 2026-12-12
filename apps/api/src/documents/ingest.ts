@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { embedDocuments, generateText, toVectorLiteral } from "../gemini.js";
 import { parseFile } from "./parse/index.js";
 import { chunkBlocks } from "./chunk.js";
+import { friendlyLlmMessage } from "../llmErrors.js";
 import type { Block } from "./parse/types.js";
 
 /**
@@ -44,25 +45,13 @@ export async function ingestDocument(documentId: string, userId: string, type: s
       await tx.chunk.deleteMany({ where: { documentId, userId, version: { lt: newVersion } } });
     });
   } catch (e) {
-    const message = friendlyError(e);
+    const message = friendlyLlmMessage(e);
     await prisma.document.update({
       where: { id: documentId },
       // If this was a re-upload, the previous version stays READY and queryable.
       data: doc.chunkCount > 0 ? { status: "READY", error: `Re-upload failed: ${message}` } : { status: "FAILED", error: message },
     });
   }
-}
-
-/** Gemini errors arrive as a JSON blob in .message; surface just the human sentence. */
-function friendlyError(e: unknown): string {
-  const raw = (e as Error)?.message ?? String(e);
-  try {
-    const parsed = JSON.parse(raw) as { error?: { message?: string } };
-    if (parsed.error?.message) return parsed.error.message;
-  } catch {
-    /* not JSON */
-  }
-  return raw.slice(0, 500);
 }
 
 export interface DocStats {

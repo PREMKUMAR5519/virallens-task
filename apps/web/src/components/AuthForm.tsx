@@ -27,28 +27,24 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     }
   }
 
+  const field =
+    "mt-1 w-full rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 text-[15px] outline-none focus:border-[#bdbdbd]";
+
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
-      <form onSubmit={submit} className="w-full max-w-sm rounded-xl border border-[var(--border)] bg-[var(--panel)] p-6 space-y-4">
-        <div>
-          <h1 className="text-xl font-semibold">DocChat</h1>
-          <p className="text-sm text-[var(--muted)] mt-1">
+    <main className="flex min-h-screen items-center justify-center p-6">
+      <form onSubmit={submit} className="w-full max-w-sm">
+        <div className="mb-8 text-center">
+          <h1 className="text-[30px] font-[550] tracking-[-0.9px]">DocChat</h1>
+          <p className="mt-2 text-[13px] text-[var(--faint)]">
             {mode === "login" ? "Sign in to your documents." : "Create an account. Your documents are only ever visible to you."}
           </p>
         </div>
-        <label className="block text-sm">
-          <span className="text-[var(--muted)]">Email</span>
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 outline-none focus:border-[var(--accent)]"
-          />
+        <label className="block text-[12px] text-[var(--muted)]">
+          Email
+          <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className={field} />
         </label>
-        <label className="block text-sm">
-          <span className="text-[var(--muted)]">Password {mode === "signup" && <span className="opacity-70">(8+ characters)</span>}</span>
+        <label className="mt-4 block text-[12px] text-[var(--muted)]">
+          Password {mode === "signup" && <span className="opacity-70">(8+ characters)</span>}
           <input
             type="password"
             required
@@ -56,22 +52,18 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             autoComplete={mode === "login" ? "current-password" : "new-password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 outline-none focus:border-[var(--accent)]"
+            className={field}
           />
         </label>
-        {error && <p className="text-sm text-red-400">{error}</p>}
-        <button
-          type="submit"
-          disabled={busy}
-          className="w-full rounded-md bg-[var(--accent)] px-3 py-2 font-medium text-black disabled:opacity-60"
-        >
+        {error && <p className="mt-3 text-[13px] text-[var(--red)]">{error}</p>}
+        <button type="submit" disabled={busy} className="mt-6 w-full rounded-xl bg-[var(--accent)] px-4 py-3 text-[14px] text-white disabled:opacity-60">
           {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
         </button>
-        <p className="text-sm text-[var(--muted)] text-center">
+        <p className="mt-5 text-center text-[12px] text-[var(--faint)]">
           {mode === "login" ? (
-            <>No account? <Link className="text-[var(--accent)]" href="/signup">Sign up</Link></>
+            <>No account? <Link className="text-[var(--ink)] underline" href="/signup">Sign up</Link></>
           ) : (
-            <>Already have one? <Link className="text-[var(--accent)]" href="/login">Sign in</Link></>
+            <>Already have one? <Link className="text-[var(--ink)] underline" href="/login">Sign in</Link></>
           )}
         </p>
       </form>

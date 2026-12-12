@@ -1,19 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Citation, DocumentDto, UserDto } from "@docchat/shared";
+import type { Citation, ConversationDto, DocumentDto, UserDto } from "@docchat/shared";
 import { api, ApiError } from "@/lib/api";
 import { DocumentList } from "./DocumentList";
-import { Chat } from "./Chat";
+import { Chat, type ChatHandle } from "./Chat";
 import { SourcePanel } from "./SourcePanel";
 
 export function AppShell() {
   const router = useRouter();
+  const chat = useRef<ChatHandle>(null);
   const [user, setUser] = useState<UserDto | null>(null);
   const [documents, setDocuments] = useState<DocumentDto[]>([]);
+  const [conversations, setConversations] = useState<ConversationDto[]>([]);
+  const [activeConversation, setActiveConversation] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [citation, setCitation] = useState<Citation | null>(null);
+  const [railOpen, setRailOpen] = useState(true);
 
   const refresh = useCallback(async () => {
     try {
@@ -23,15 +27,20 @@ export function AppShell() {
     }
   }, [router]);
 
+  const refreshConversations = useCallback(() => {
+    api.conversations().then(setConversations).catch(() => {});
+  }, []);
+
   useEffect(() => {
     api
       .me()
       .then((u) => {
         setUser(u);
         void refresh();
+        refreshConversations();
       })
       .catch(() => router.replace("/login"));
-  }, [refresh, router]);
+  }, [refresh, refreshConversations, router]);
 
   // While anything is indexing, poll so status and summary appear without a reload.
   useEffect(() => {
@@ -49,30 +58,27 @@ export function AppShell() {
     });
   }, [documents]);
 
-  if (!user) return <div className="flex h-screen items-center justify-center text-[var(--muted)]">Loading…</div>;
+  if (!user) return <div className="flex h-screen items-center justify-center text-[var(--faint)]">Loading…</div>;
 
   return (
-    <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between border-b border-[var(--border)] px-4 py-2">
-        <div className="flex items-baseline gap-3">
-          <span className="font-semibold">DocChat</span>
-          <span className="text-xs text-[var(--muted)]">Answers from your documents, with receipts.</span>
-        </div>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="text-[var(--muted)]">{user.email}</span>
+    <div className="flex h-screen">
+      {railOpen && (
+        <aside className="flex w-[260px] shrink-0 flex-col border-r border-[#f0f0f0] bg-[var(--rail)] px-[14px] pb-4 pt-[22px]" aria-label="Workspace">
+          <div className="flex items-center justify-between px-[10px] pb-[18px] text-[14px] font-semibold">
+            <span>DocChat</span>
+            <button onClick={() => setRailOpen(false)} aria-label="Collapse sidebar" className="px-2 text-[19px] text-[var(--muted)]">☰</button>
+          </div>
           <button
-            onClick={async () => {
-              await api.logout();
-              router.replace("/login");
+            onClick={() => {
+              chat.current?.reset();
+              setCitation(null);
             }}
-            className="rounded border border-[var(--border)] px-2 py-1 text-xs hover:border-[var(--accent)]"
+            className="rail-item mb-4"
+            style={{ padding: "10px 12px", fontSize: 14 }}
           >
-            Sign out
+            <span className="text-[22px] leading-none">+</span> New chat
           </button>
-        </div>
-      </header>
-      <div className="flex min-h-0 flex-1">
-        <section className="w-80 shrink-0 border-r border-[var(--border)]">
+
           <DocumentList
             documents={documents}
             selected={selected}
@@ -86,16 +92,84 @@ export function AppShell() {
             }
             onChanged={refresh}
           />
+
+          <div className="mt-4 flex min-h-0 flex-col">
+            <span className="px-3 pb-1 text-[10px] tracking-[1.3px] text-[var(--faint)]">RECENT CHATS</span>
+            <div className="scrollbar-thin max-h-[30vh] overflow-y-auto">
+              {conversations.length === 0 && <p className="px-3 py-1 text-[12px] text-[var(--faint)]">Nothing yet.</p>}
+              {conversations.map((c) => (
+                <div key={c.id} className={`rail-item group ${activeConversation === c.id ? "active" : ""}`} style={{ padding: "7px 12px" }}>
+                  <button
+                    className="min-w-0 flex-1 truncate text-left"
+                    onClick={() => {
+                      chat.current?.open(c.id);
+                      setCitation(null);
+                    }}
+                  >
+                    {c.title}
+                  </button>
+                  <button
+                    className="text-[11px] text-[var(--faint)] opacity-0 hover:text-[var(--red)] group-hover:opacity-100"
+                    aria-label="Delete conversation"
+                    onClick={async () => {
+                      await api.deleteConversation(c.id).catch(() => {});
+                      setConversations((l) => l.filter((x) => x.id !== c.id));
+                      if (activeConversation === c.id) chat.current?.reset();
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-auto grid gap-[3px] pt-4">
+            <span className="truncate px-3 text-[12px] text-[#666]" title={user.email}>{user.email}</span>
+            <button
+              onClick={async () => {
+                await api.logout();
+                router.replace("/login");
+              }}
+              className="rail-item"
+            >
+              ↪ <span>Sign out</span>
+            </button>
+            <small className="px-3 pt-[14px] text-[10px] text-[var(--faint)]">Private workspace · only you can see these files</small>
+          </div>
+        </aside>
+      )}
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-[76px] shrink-0 items-center gap-3 px-9 text-[16px] text-[#626262]">
+          {!railOpen && (
+            <button onClick={() => setRailOpen(true)} aria-label="Open sidebar" className="px-1 text-[19px] text-[var(--muted)]">☰</button>
+          )}
+          <span>Document assistant</span>
+          <span className="ml-auto text-[11px] text-[var(--muted)]">
+            {documents.filter((d) => d.status === "READY").length} indexed · answers cite their source
+          </span>
+        </header>
+        <div className="min-h-0 flex-1">
+          <Chat
+            ref={chat}
+            documents={documents}
+            scopeIds={[...selected]}
+            onCite={setCitation}
+            activeCitation={citation?.chunkId}
+            onConversationChange={(id) => {
+              setActiveConversation(id);
+              if (id) refreshConversations();
+            }}
+          />
+        </div>
+      </main>
+
+      {citation && (
+        <section className="w-[380px] shrink-0">
+          <SourcePanel citation={citation} onClose={() => setCitation(null)} />
         </section>
-        <section className="min-w-0 flex-1">
-          <Chat documents={documents} scopeIds={[...selected]} onCite={setCitation} activeCitation={citation?.chunkId} />
-        </section>
-        {citation && (
-          <section className="w-96 shrink-0">
-            <SourcePanel citation={citation} onClose={() => setCitation(null)} />
-          </section>
-        )}
-      </div>
+      )}
     </div>
   );
 }

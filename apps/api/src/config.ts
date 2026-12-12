@@ -17,6 +17,11 @@ export const config = {
   geminiApiKey: required("GEMINI_API_KEY"),
   chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-3.5-flash",
   summaryModel: process.env.GEMINI_SUMMARY_MODEL ?? "gemini-3.5-flash-lite",
+  /** Tried in order when the previous model's free-tier daily quota is exhausted. */
+  fallbackModels: (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.5-flash-lite,gemini-3.1-flash-lite")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean),
   embedModel: process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001",
   embedDimensions: Number(process.env.EMBED_DIMENSIONS ?? 768),
   uploadDir: process.env.UPLOAD_DIR ?? "./uploads",

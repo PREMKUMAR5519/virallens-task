@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { Citation, ConversationDto, DocumentDto, MessageDto } from "@docchat/shared";
+import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
+import type { Citation, DocumentDto, MessageDto } from "@docchat/shared";
 import { api, ApiError, ask } from "@/lib/api";
 import { MessageBubble } from "./MessageBubble";
 
@@ -10,55 +10,62 @@ interface Props {
   scopeIds: string[];
   onCite: (c: Citation) => void;
   activeCitation?: string;
+  onConversationChange: (id: string | null) => void;
+}
+
+export interface ChatHandle {
+  open: (id: string) => Promise<void>;
+  reset: () => void;
 }
 
 type Draft = Pick<MessageDto, "role" | "content" | "citations" | "grounded"> & { id: string; pending?: boolean };
 
 const SUGGESTIONS = [
-  "Summarise the key points of my documents.",
+  "What are these documents about?",
   "What dates or deadlines are mentioned?",
-  "List every amount of money mentioned, with its context.",
+  "List every amount of money mentioned",
+  "Who are the people or parties named?",
 ];
 
-export function Chat({ documents, scopeIds, onCite, activeCitation }: Props) {
-  const [conversations, setConversations] = useState<ConversationDto[]>([]);
+/** The chat space: welcome state with prompt chips, then the message stream, with the pill composer. */
+export const Chat = forwardRef<ChatHandle, Props>(function Chat({ documents, scopeIds, onCite, activeCitation, onConversationChange }, ref) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Draft[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showHistory, setShowHistory] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const abort = useRef<AbortController | null>(null);
 
   const readyDocs = documents.filter((d) => d.status === "READY");
-
-  useEffect(() => {
-    api.conversations().then(setConversations).catch(() => {});
-  }, []);
+  const hasMessages = messages.length > 0;
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  async function openConversation(id: string) {
-    try {
-      const c = await api.conversation(id);
-      setConversationId(c.id);
-      setMessages(c.messages.map((m) => ({ ...m })));
-      setShowHistory(false);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not load conversation");
-    }
-  }
-
-  function newConversation() {
-    abort.current?.abort();
-    setConversationId(null);
-    setMessages([]);
-    setError(null);
-    setShowHistory(false);
-  }
+  useImperativeHandle(ref, () => ({
+    async open(id: string) {
+      try {
+        const c = await api.conversation(id);
+        setConversationId(c.id);
+        onConversationChange(c.id);
+        setMessages(c.messages.map((m) => ({ ...m })));
+        setError(null);
+      } catch (e) {
+        setError(e instanceof ApiError ? e.message : "Could not load conversation");
+      }
+    },
+    reset() {
+      abort.current?.abort();
+      setConversationId(null);
+      onConversationChange(null);
+      setMessages([]);
+      setError(null);
+      textarea.current?.focus();
+    },
+  }));
 
   async function send(question: string) {
     const q = question.trim();
@@ -66,6 +73,7 @@ export function Chat({ documents, scopeIds, onCite, activeCitation }: Props) {
     setInput("");
     setError(null);
     setBusy(true);
+    if (textarea.current) textarea.current.style.height = "";
 
     const userMsg: Draft = { id: `u-${Date.now()}`, role: "user", content: q, citations: [], grounded: true };
     const draftId = `a-${Date.now()}`;
@@ -76,19 +84,15 @@ export function Chat({ documents, scopeIds, onCite, activeCitation }: Props) {
     try {
       let retrieved: Citation[] = [];
       for await (const ev of ask(q, { conversationId: conversationId ?? undefined, documentIds: scopeIds.length ? scopeIds : undefined }, controller.signal)) {
-        if (ev.type === "sources") {
-          retrieved = ev.citations;
-        } else if (ev.type === "token") {
-          setMessages((m) => m.map((x) => (x.id === draftId ? { ...x, content: x.content + ev.text, citations: retrieved } : x)));
-        } else if (ev.type === "done") {
+        if (ev.type === "sources") retrieved = ev.citations;
+        else if (ev.type === "token") setMessages((m) => m.map((x) => (x.id === draftId ? { ...x, content: x.content + ev.text, citations: retrieved } : x)));
+        else if (ev.type === "done") {
           setMessages((m) => m.map((x) => (x.id === draftId ? { ...ev.message, pending: false } : x)));
           if (!conversationId) {
             setConversationId(ev.conversationId);
-            api.conversations().then(setConversations).catch(() => {});
+            onConversationChange(ev.conversationId);
           }
-        } else if (ev.type === "error") {
-          throw new Error(ev.message);
-        }
+        } else if (ev.type === "error") throw new Error(ev.message);
       }
     } catch (e) {
       if ((e as Error).name !== "AbortError") {
@@ -101,106 +105,104 @@ export function Chat({ documents, scopeIds, onCite, activeCitation }: Props) {
     }
   }
 
-  const scopeLabel =
-    scopeIds.length === 0
-      ? `all ${readyDocs.length} ready document${readyDocs.length === 1 ? "" : "s"}`
-      : `${scopeIds.length} selected document${scopeIds.length === 1 ? "" : "s"}`;
+  function autosize(el: HTMLTextAreaElement) {
+    el.style.height = "";
+    el.style.height = Math.min(el.scrollHeight, 200) + "px";
+  }
+
+  const composer = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        send(input);
+      }}
+      className="composer relative shrink-0 rounded-[26px] border border-[#e7e7e7] bg-[var(--panel)] p-[7px] focus-within:border-[#bdbdbd]"
+      style={{ boxShadow: "0 2px 7px #00000003" }}
+    >
+      <textarea
+        ref={textarea}
+        value={input}
+        onChange={(e) => {
+          setInput(e.target.value);
+          autosize(e.target);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            send(input);
+          }
+        }}
+        rows={2}
+        maxLength={4000}
+        placeholder={readyDocs.length === 0 ? "Upload a document first…" : "Ask anything about your documents"}
+        disabled={readyDocs.length === 0}
+        className="block w-full resize-none bg-transparent px-[15px] pb-[5px] pt-[14px] text-[15px] leading-[1.6] text-[#333] outline-none placeholder:text-[#929292]"
+        style={{ minHeight: hasMessages ? 56 : 77, maxHeight: 200 }}
+      />
+      <div className="flex items-center justify-between px-2 py-1.5">
+        <span className="text-[11px] text-[var(--muted)]">
+          {scopeIds.length === 0
+            ? `All ${readyDocs.length} document${readyDocs.length === 1 ? "" : "s"}`
+            : `${scopeIds.length} selected document${scopeIds.length === 1 ? "" : "s"}`}
+        </span>
+        {busy ? (
+          <button type="button" onClick={() => abort.current?.abort()} aria-label="Stop" className="h-9 w-9 rounded-full bg-[var(--accent)] text-[13px] text-white">
+            ■
+          </button>
+        ) : (
+          <button
+            type="submit"
+            aria-label="Send message"
+            disabled={!input.trim() || readyDocs.length === 0}
+            className="h-9 w-9 rounded-full bg-[var(--accent)] text-[24px] leading-none text-white disabled:opacity-30"
+          >
+            ↑
+          </button>
+        )}
+      </div>
+    </form>
+  );
+
+  if (!hasMessages) {
+    return (
+      <div className="mx-auto flex min-h-full w-full max-w-[780px] items-center px-4 pb-[12vh]">
+        <div className="w-full">
+          <div className="mb-8 text-center">
+            <h1 className="mb-2 text-[30px] font-[550] tracking-[-0.9px]">What do you want to know?</h1>
+            <p className="text-[13px] text-[#888]">
+              {readyDocs.length === 0
+                ? "Upload a document in the sidebar, then ask it anything. Every answer shows the passage it came from."
+                : "Answers come only from your documents, with a citation for every claim. If it isn't in there, you'll be told."}
+            </p>
+          </div>
+          {readyDocs.length > 0 && (
+            <div className="mb-[22px] flex flex-wrap justify-center gap-[9px]">
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="pill" style={{ padding: "9px 15px" }} onClick={() => send(s)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+          {composer}
+          {error && <p className="mt-3 text-center text-[12px] text-[var(--red)]">{error}</p>}
+          <p className="mt-[15px] text-center text-[11px] text-[var(--faint)]">Grounded in your files. Check the sources before you act on an answer.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2 text-sm">
-        <div className="flex items-center gap-2">
-          <button onClick={() => setShowHistory((s) => !s)} className="rounded border border-[var(--border)] px-2 py-1 text-xs hover:border-[var(--accent)]">
-            History
-          </button>
-          <button onClick={newConversation} className="rounded border border-[var(--border)] px-2 py-1 text-xs hover:border-[var(--accent)]">
-            New chat
-          </button>
-        </div>
-        <span className="text-xs text-[var(--muted)]">Asking across {scopeLabel}</span>
-      </div>
-
-      {showHistory && (
-        <div className="max-h-48 overflow-y-auto border-b border-[var(--border)] bg-[var(--panel)] text-sm">
-          {conversations.length === 0 && <p className="px-4 py-2 text-[var(--muted)]">No past conversations.</p>}
-          {conversations.map((c) => (
-            <div key={c.id} className="flex items-center justify-between px-4 py-1.5 hover:bg-[var(--bg)]">
-              <button className="min-w-0 flex-1 truncate text-left" onClick={() => openConversation(c.id)}>{c.title}</button>
-              <button
-                className="ml-2 text-xs text-[var(--muted)] hover:text-red-400"
-                onClick={async () => {
-                  await api.deleteConversation(c.id).catch(() => {});
-                  setConversations((l) => l.filter((x) => x.id !== c.id));
-                  if (conversationId === c.id) newConversation();
-                }}
-              >
-                delete
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        {messages.length === 0 && (
-          <div className="mx-auto mt-10 max-w-md text-center text-sm text-[var(--muted)]">
-            {readyDocs.length === 0 ? (
-              <p>Upload a document on the left, then ask it anything. Every answer shows exactly which passage it came from.</p>
-            ) : (
-              <>
-                <p>Ask anything about your documents. Answers only use what's in them; if it isn't there, you'll be told.</p>
-                <div className="mt-4 flex flex-col gap-2">
-                  {SUGGESTIONS.map((s) => (
-                    <button key={s} onClick={() => send(s)} className="rounded-lg border border-[var(--border)] px-3 py-2 text-left hover:border-[var(--accent)]">
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-        )}
+    <div className="mx-auto flex h-full w-full max-w-[780px] flex-col px-4 pt-3">
+      <div className="scrollbar-thin mb-5 min-h-0 flex-1 overflow-y-auto px-3 py-2">
         {messages.map((m) => (
           <MessageBubble key={m.id} message={m} streaming={m.pending} onCite={onCite} activeCitation={activeCitation} />
         ))}
         <div ref={bottom} />
       </div>
-
-      {error && <p className="px-4 pb-1 text-sm text-red-400">{error}</p>}
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(input);
-        }}
-        className="border-t border-[var(--border)] p-3"
-      >
-        <div className="flex items-end gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-2 focus-within:border-[var(--accent)]">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send(input);
-              }
-            }}
-            rows={1}
-            placeholder={readyDocs.length === 0 ? "Upload a document first…" : "Ask a question about your documents…"}
-            disabled={readyDocs.length === 0}
-            className="max-h-40 flex-1 resize-none bg-transparent px-2 py-1.5 outline-none placeholder:text-[var(--muted)]"
-          />
-          {busy ? (
-            <button type="button" onClick={() => abort.current?.abort()} className="rounded-md border border-[var(--border)] px-3 py-1.5 text-sm">
-              Stop
-            </button>
-          ) : (
-            <button type="submit" disabled={!input.trim() || readyDocs.length === 0} className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50">
-              Ask
-            </button>
-          )}
-        </div>
-      </form>
+      {error && <p className="mb-2 text-[12px] text-[var(--red)]">{error}</p>}
+      {composer}
+      <p className="my-[12px] text-center text-[11px] text-[var(--faint)]">Grounded in your files. Check the sources before you act on an answer.</p>
     </div>
   );
-}
+});

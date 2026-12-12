@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, type ThinkingConfig } from "@google/genai";
 import { config } from "./config.js";
+import { parseLlmError } from "./llmErrors.js";
 
 export const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
 
@@ -46,9 +47,38 @@ function thinkingFor(model: string): ThinkingConfig {
   return /lite/.test(model) ? { thinkingLevel: ThinkingLevel.MINIMAL } : { thinkingBudget: 0 };
 }
 
+/**
+ * Free-tier Gemini has small *per-day* quotas per model (20/day on 3.5-flash when measured).
+ * When a model reports its daily quota is gone we remember that until the API's retry hint
+ * (or an hour) and move down the chain, so one busy afternoon doesn't take the product down.
+ */
+const exhaustedUntil = new Map<string, number>();
+
+function candidateModels(primary: string): string[] {
+  const chain = [primary, ...config.fallbackModels.filter((m) => m !== primary)];
+  const now = Date.now();
+  const live = chain.filter((m) => (exhaustedUntil.get(m) ?? 0) <= now);
+  return live.length ? live : chain; // all exhausted: try anyway so the user gets the real error
+}
+
+async function withModelChain<T>(primary: string, run: (model: string) => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (const model of candidateModels(primary)) {
+    try {
+      return await withRetry(() => run(model));
+    } catch (e) {
+      lastErr = e;
+      const info = parseLlmError(e);
+      if (!(info.status === 429 && info.dailyQuota)) throw e;
+      exhaustedUntil.set(model, Date.now() + (info.retryAfterSec ?? 3600) * 1000);
+      console.warn(`[gemini] ${model} daily quota exhausted; falling back`);
+    }
+  }
+  throw lastErr;
+}
+
 export async function generateText(system: string, user: string, opts: { model?: string; temperature?: number } = {}): Promise<string> {
-  const model = opts.model ?? config.chatModel;
-  const res = await withRetry(() =>
+  const res = await withModelChain(opts.model ?? config.chatModel, (model) =>
     ai.models.generateContent({
       model,
       contents: user,
@@ -59,11 +89,11 @@ export async function generateText(system: string, user: string, opts: { model?:
 }
 
 export async function* streamText(system: string, user: string, temperature = 0.1) {
-  const stream = await withRetry(() =>
+  const stream = await withModelChain(config.chatModel, (model) =>
     ai.models.generateContentStream({
-      model: config.chatModel,
+      model,
       contents: user,
-      config: { systemInstruction: system, temperature, thinkingConfig: thinkingFor(config.chatModel) },
+      config: { systemInstruction: system, temperature, thinkingConfig: thinkingFor(model) },
     }),
   );
   for await (const chunk of stream) {
@@ -81,7 +111,8 @@ async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
     } catch (e) {
       lastErr = e;
       const msg = String((e as Error).message ?? e);
-      const retryable = /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|fetch failed/i.test(msg);
+      const info = parseLlmError(e);
+      const retryable = (info.status === 429 && !info.dailyQuota) || info.status === 503 || /fetch failed/i.test(msg);
       if (!retryable || i === attempts - 1) throw e;
       await new Promise((r) => setTimeout(r, 1500 * 2 ** i));
     }

@@ -6,6 +6,7 @@ import { prisma } from "../db.js";
 import { requireAuth } from "../auth/middleware.js";
 import { notFound } from "../errors.js";
 import { streamText } from "../gemini.js";
+import { friendlyLlmMessage } from "../llmErrors.js";
 import { retrieve } from "./retrieve.js";
 import { SYSTEM_PROMPT, buildUserPrompt, citedNumbers } from "./prompt.js";
 import type { Message } from "@prisma/client";
@@ -123,7 +124,7 @@ chatRouter.post("/", async (req, res, next) => {
     res.end();
   } catch (e) {
     if (!started) return next(e);
-    send({ type: "error", message: (e as Error).message ?? "Something went wrong" });
+    send({ type: "error", message: e instanceof Error && /error/.test(e.message) ? friendlyLlmMessage(e) : ((e as Error).message ?? "Something went wrong") });
     res.end();
   }
 });
