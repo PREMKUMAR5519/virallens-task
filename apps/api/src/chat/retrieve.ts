@@ -3,6 +3,7 @@ import type { Citation } from "@docchat/shared";
 import { prisma } from "../db.js";
 import { config } from "../config.js";
 import { embedQuery, toVectorLiteral } from "../gemini.js";
+import { describeStats, type DocStats } from "../documents/ingest.js";
 
 interface Row {
   id: string;
@@ -20,11 +21,31 @@ interface Row {
  * so a superseded upload can never surface.
  */
 export async function retrieve(userId: string, question: string, documentIds?: string[]): Promise<Citation[]> {
-  const [qv, overviews] = await Promise.all([embedQuery(question).then(toVectorLiteral), overviewSources(userId, documentIds)]);
   const docFilter =
     documentIds && documentIds.length > 0
       ? Prisma.sql`AND c."documentId" IN (${Prisma.join(documentIds)})`
       : Prisma.empty;
+
+  // Full-read mode: a small corpus is cheaper to read whole than to retrieve from, and it makes
+  // exhaustive questions ("how many professors", "list every…") answerable exactly. Top-K RAG
+  // is for when the corpus outgrows the budget, not a ritual.
+  const [{ total }] = await prisma.$queryRaw<{ total: bigint | number }[]>`
+    SELECT COALESCE(SUM(c."tokenCount"), 0) AS total
+    FROM "Chunk" c JOIN "Document" d ON d.id = c."documentId"
+    WHERE c."userId" = ${userId} AND d."userId" = ${userId} AND d.status = 'READY' AND c.version = d.version ${docFilter}`;
+  if (Number(total) > 0 && Number(total) <= config.fullReadTokenBudget) {
+    const [all, overviews] = await Promise.all([
+      prisma.$queryRaw<Row[]>`
+        SELECT c.id, c."documentId", d.title AS "documentTitle", c.page, c.kind, c.content, 1::float AS score
+        FROM "Chunk" c JOIN "Document" d ON d.id = c."documentId"
+        WHERE c."userId" = ${userId} AND d."userId" = ${userId} AND d.status = 'READY' AND c.version = d.version ${docFilter}
+        ORDER BY d."createdAt", c.ordinal`,
+      overviewSources(userId, documentIds),
+    ]);
+    return [...all.map(toCitation), ...overviews].map((c, i) => ({ ...c, n: i + 1 }));
+  }
+
+  const [qv, overviews] = await Promise.all([embedQuery(question).then(toVectorLiteral), overviewSources(userId, documentIds)]);
 
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT c.id, c."documentId", d.title AS "documentTitle", c.page, c.kind, c.content,
@@ -39,19 +60,21 @@ export async function retrieve(userId: string, question: string, documentIds?: s
     ORDER BY c.embedding <=> ${qv}::vector
     LIMIT ${config.topK}`;
 
-  const passages: Omit<Citation, "n">[] = rows
-    .filter((r) => r.score >= config.minRetrievalScore)
-    .map((r) => ({
-      chunkId: r.id,
-      documentId: r.documentId,
-      documentTitle: r.documentTitle,
-      page: r.page,
-      kind: r.kind,
-      excerpt: r.content,
-      score: Number(r.score.toFixed(3)),
-    }));
+  const passages = rows.filter((r) => r.score >= config.minRetrievalScore).map(toCitation);
   // Overviews go last so passage numbering is stable and specific evidence is seen first.
   return [...passages, ...overviews].map((c, i) => ({ ...c, n: i + 1 }));
+}
+
+function toCitation(r: Row): Omit<Citation, "n"> {
+  return {
+    chunkId: r.id,
+    documentId: r.documentId,
+    documentTitle: r.documentTitle,
+    page: r.page,
+    kind: r.kind,
+    excerpt: r.content,
+    score: Number(Number(r.score).toFixed(3)),
+  };
 }
 
 /**
@@ -75,7 +98,7 @@ async function overviewSources(userId: string, documentIds?: string[]): Promise<
       `Document overview for "${d.title}" (${d.filename}, version ${d.version}).`,
       d.pageCount ? `${d.pageCount} pages.` : null,
       `${d.chunkCount} indexed passages.`,
-      d.tableRows > 0 ? `Tables in this document contain ${d.tableRows} rows in total (header rows included, so the number of listed items is at most this).` : "No tables detected.",
+      d.stats ? describeStats(d.stats as unknown as DocStats) : d.tableRows > 0 ? `Tables contain ${d.tableRows} rows in total.` : "No tables detected.",
       d.summary ? `Summary: ${d.summary}` : null,
     ]
       .filter(Boolean)

@@ -24,5 +24,7 @@ export const config = {
   /** Cosine similarity below this is treated as "nothing relevant found". */
   minRetrievalScore: Number(process.env.RETRIEVAL_MIN_SCORE ?? 0.5),
   topK: Number(process.env.RETRIEVAL_TOP_K ?? 8),
+  /** If everything in scope fits under this many tokens, send all of it instead of top-K. */
+  fullReadTokenBudget: Number(process.env.FULL_READ_TOKEN_BUDGET ?? 24000),
   isProd: process.env.NODE_ENV === "production",
 };
