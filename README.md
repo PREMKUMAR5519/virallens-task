@@ -9,6 +9,14 @@ Postgres 16 + pgvector · Prisma · Google Gemini (embeddings + chat) · pnpm wo
 
 ---
 
+## Live demo
+
+- App: https://virallens-task.vercel.app
+- API: https://dogear-api-7wun.onrender.com/api/health
+
+Frontend on Vercel, API as a Docker container on Render's free tier, Postgres + pgvector on Neon's
+free tier. The API sleeps after 15 idle minutes, so the first request can take up to a minute.
+
 ## Run it
 
 ### One command (Docker)
