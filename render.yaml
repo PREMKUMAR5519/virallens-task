@@ -1,0 +1,36 @@
+# Render blueprint: deploys the API as a Docker web service.
+# Database: Neon (free, pgvector). Frontend: Vercel. Secrets are entered in the Render dashboard.
+services:
+  - type: web
+    name: dogear-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: UPLOAD_DIR
+        value: /tmp/uploads
+      - key: WEB_ORIGIN
+        value: http://localhost:3000   # replaced with the Vercel URL after the frontend deploy
+      - key: GEMINI_CHAT_MODEL
+        value: gemini-3.5-flash
+      - key: GEMINI_FALLBACK_MODELS
+        value: gemini-3.5-flash-lite,gemini-3.1-flash-lite
+      - key: GEMINI_SUMMARY_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_EMBED_MODEL
+        value: gemini-embedding-001
+      - key: EMBED_DIMENSIONS
+        value: "768"
+      - key: MAX_UPLOAD_MB
+        value: "25"
+      - key: DATABASE_URL
+        sync: false   # paste the Neon pooled connection string
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true

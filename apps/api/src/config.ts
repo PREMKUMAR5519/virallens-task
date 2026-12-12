@@ -15,7 +15,7 @@ if (process.env.NODE_ENV === "production" && /change-me/i.test(process.env.JWT_S
 }
 
 export const config = {
-  port: Number(process.env.API_PORT ?? 4000),
+  port: Number(process.env.API_PORT ?? process.env.PORT ?? 4000), // Cloud Run injects PORT
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
   jwtSecret: required("JWT_SECRET"),
   geminiApiKey: required("GEMINI_API_KEY"),
