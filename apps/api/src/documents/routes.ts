@@ -8,9 +8,12 @@ import { requireAuth } from "../auth/middleware.js";
 import { badRequest, notFound } from "../errors.js";
 import { detectType } from "./parse/index.js";
 import { ingestDocument, removeStoredFile, storagePathFor, writeStoredFile } from "./ingest.js";
+import rateLimit from "express-rate-limit";
 import type { Document } from "@prisma/client";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadBytes } });
+// Each upload costs embedding quota; cap bursts per user.
+const uploadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, keyGenerator: (req) => req.userId, standardHeaders: true });
 
 export const documentsRouter = Router();
 documentsRouter.use(requireAuth);
@@ -44,7 +47,7 @@ documentsRouter.get("/", async (req, res, next) => {
 });
 
 /** Upload a new document, or pass ?replace=<id> to upload a new version of an existing one. */
-documentsRouter.post("/", upload.single("file"), async (req, res, next) => {
+documentsRouter.post("/", uploadLimiter, upload.single("file"), async (req, res, next) => {
   try {
     const file = req.file;
     if (!file) throw badRequest("No file uploaded (field name must be 'file')");
@@ -56,14 +59,19 @@ documentsRouter.post("/", upload.single("file"), async (req, res, next) => {
     if (replaceId) {
       const existing = await prisma.document.findFirst({ where: { id: replaceId, userId: req.userId } });
       if (!existing) throw notFound("Document to replace not found");
-      const oldPath = existing.storagePath;
+      if (existing.status === "PROCESSING") throw badRequest("This document is still indexing; wait for it to finish before uploading a new version");
       const storagePath = storagePathFor(req.userId, existing.id, `v${existing.version + 1}.${type}`);
       await writeStoredFile(storagePath, file.buffer);
-      doc = await prisma.document.update({
-        where: { id: existing.id },
-        data: { status: "PROCESSING", error: null, filename: file.originalname, mimeType: file.mimetype, sizeBytes: file.size, storagePath },
-      });
-      if (oldPath !== storagePath) void removeStoredFile(oldPath);
+      // Only the status flips now; filename, size and path switch over when the new version is live.
+      doc = await prisma.document.update({ where: { id: existing.id }, data: { status: "PROCESSING", error: null } });
+      ingestDocument(doc.id, req.userId, type, file.buffer, {
+        storagePath,
+        filename: file.originalname,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+      }).catch((err) => console.error("[ingest] unexpected failure", err));
+      res.status(202).json(toDto(doc));
+      return;
     } else {
       doc = await prisma.document.create({
         data: { userId: req.userId, title, filename: file.originalname, mimeType: file.mimetype, sizeBytes: file.size, storagePath: "", version: 0 },
@@ -74,7 +82,7 @@ documentsRouter.post("/", upload.single("file"), async (req, res, next) => {
     }
 
     // Fire-and-forget; the client polls GET /documents/:id until status leaves PROCESSING.
-    void ingestDocument(doc.id, req.userId, type, file.buffer);
+    ingestDocument(doc.id, req.userId, type, file.buffer).catch((err) => console.error("[ingest] unexpected failure", err));
     res.status(202).json(toDto(doc));
   } catch (e) {
     next(e);

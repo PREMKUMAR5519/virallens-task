@@ -11,6 +11,13 @@ import { prisma } from "./db.js";
 
 const app = express();
 app.set("trust proxy", 1);
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
 app.use(cors({ origin: config.webOrigin, credentials: true }));
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
@@ -31,5 +38,8 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
   console.error(err);
   res.status(500).json({ error: "Internal error" });
 });
+
+// Background work (ingestion) must never take the server down with it.
+process.on("unhandledRejection", (reason) => console.error("[unhandledRejection]", reason));
 
 app.listen(config.port, () => console.log(`api listening on :${config.port}`));

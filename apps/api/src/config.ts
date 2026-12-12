@@ -10,6 +10,10 @@ function required(name: string): string {
   return v;
 }
 
+if (process.env.NODE_ENV === "production" && /change-me/i.test(process.env.JWT_SECRET ?? "")) {
+  throw new Error("JWT_SECRET still has the placeholder value from .env.example; set a long random string");
+}
+
 export const config = {
   port: Number(process.env.API_PORT ?? 4000),
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",

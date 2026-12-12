@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { config } from "../config.js";
@@ -14,10 +15,18 @@ import type { Block } from "./parse/types.js";
  * Runs in the background after the upload request has already returned 202.
  * `userId` is passed explicitly so every write is scoped to the owner.
  */
-export async function ingestDocument(documentId: string, userId: string, type: string, buffer: Buffer): Promise<void> {
+export interface Replacement {
+  storagePath: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export async function ingestDocument(documentId: string, userId: string, type: string, buffer: Buffer, replacement?: Replacement): Promise<void> {
   const doc = await prisma.document.findFirst({ where: { id: documentId, userId } });
   if (!doc) return;
   const newVersion = doc.version + 1;
+  const previousPath = doc.storagePath;
 
   try {
     const parsed = await parseFile(type, buffer);
@@ -39,18 +48,35 @@ export async function ingestDocument(documentId: string, userId: string, type: s
       }
       await tx.document.update({
         where: { id: documentId },
-        data: { status: "READY", error: null, version: newVersion, summary, pageCount: parsed.pageCount, chunkCount: drafts.length, tableRows: stats.rows, stats: JSON.parse(JSON.stringify(stats)) },
+        data: {
+          status: "READY",
+          error: null,
+          version: newVersion,
+          summary,
+          pageCount: parsed.pageCount,
+          chunkCount: drafts.length,
+          tableRows: stats.rows,
+          stats: JSON.parse(JSON.stringify(stats)),
+          // File metadata flips to the new upload only now, together with the chunks.
+          ...(replacement ?? {}),
+        },
       });
       // Old version is gone the moment the new one is live.
       await tx.chunk.deleteMany({ where: { documentId, userId, version: { lt: newVersion } } });
     });
+    if (replacement && previousPath && previousPath !== replacement.storagePath) await removeStoredFile(previousPath);
   } catch (e) {
     const message = friendlyLlmMessage(e);
-    await prisma.document.update({
-      where: { id: documentId },
-      // If this was a re-upload, the previous version stays READY and queryable.
-      data: doc.chunkCount > 0 ? { status: "READY", error: `Re-upload failed: ${message}` } : { status: "FAILED", error: message },
-    });
+    // A failed re-upload keeps the previous version live and discards the new file;
+    // a failed first upload is marked FAILED so the user can see why and retry.
+    if (replacement) await removeStoredFile(replacement.storagePath);
+    // The document may have been deleted while we were working; that is not an error.
+    await prisma.document
+      .updateMany({
+        where: { id: documentId, userId },
+        data: doc.chunkCount > 0 ? { status: "READY", error: `Re-upload failed: ${message}` } : { status: "FAILED", error: message },
+      })
+      .catch((err) => console.error("[ingest] could not record failure", err));
   }
 }
 
@@ -140,7 +166,7 @@ export async function writeStoredFile(p: string, buffer: Buffer) {
 }
 
 function cuid() {
-  return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  return randomUUID();
 }
 
 export type { Prisma };

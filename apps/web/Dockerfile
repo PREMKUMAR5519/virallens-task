@@ -11,7 +11,9 @@ RUN pnpm install --frozen-lockfile --filter web...
 FROM deps AS build
 COPY packages/shared packages/shared
 COPY apps/web apps/web
-ENV NEXT_TELEMETRY_DISABLED=1 NEXT_STANDALONE=1
+# Rewrites are resolved when the standalone server is built, so the API URL is a build argument.
+ARG API_INTERNAL_URL=http://api:4000
+ENV NEXT_TELEMETRY_DISABLED=1 NEXT_STANDALONE=1 API_INTERNAL_URL=$API_INTERNAL_URL
 RUN pnpm --filter web build
 
 FROM node:22-alpine AS runtime
