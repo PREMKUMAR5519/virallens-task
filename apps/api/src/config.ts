@@ -15,13 +15,14 @@ export const config = {
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
   jwtSecret: required("JWT_SECRET"),
   geminiApiKey: required("GEMINI_API_KEY"),
-  chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-2.5-flash",
+  chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-3.5-flash",
+  summaryModel: process.env.GEMINI_SUMMARY_MODEL ?? "gemini-3.5-flash-lite",
   embedModel: process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001",
   embedDimensions: Number(process.env.EMBED_DIMENSIONS ?? 768),
   uploadDir: process.env.UPLOAD_DIR ?? "./uploads",
   maxUploadBytes: Number(process.env.MAX_UPLOAD_MB ?? 25) * 1024 * 1024,
   /** Cosine similarity below this is treated as "nothing relevant found". */
-  minRetrievalScore: Number(process.env.RETRIEVAL_MIN_SCORE ?? 0.45),
+  minRetrievalScore: Number(process.env.RETRIEVAL_MIN_SCORE ?? 0.55),
   topK: Number(process.env.RETRIEVAL_TOP_K ?? 8),
   isProd: process.env.NODE_ENV === "production",
 };

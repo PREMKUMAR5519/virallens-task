@@ -10,12 +10,18 @@ interface Word {
   w: number;
   h: number;
 }
+interface Cell {
+  text: string;
+  x: number;
+}
 interface Line {
   y: number;
   words: Word[];
-  cells: string[];
+  cells: Cell[];
   fontSize: number;
 }
+
+const BULLET = /^[•●○▪■◦\-–*]$/;
 
 export async function parsePdf(buffer: Buffer): Promise<ParsedDocument> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -51,11 +57,16 @@ function pageToBlocks(words: Word[], page: number): Block[] {
   while (i < lines.length) {
     // A table is a run of >= 2 consecutive lines that each split into >= 2 cells
     // with a consistent column count (±1) — the layout signal a human uses too.
-    const run = tableRunLength(lines, i);
-    if (run >= 2) {
-      const rows = lines.slice(i, i + run).map((l) => l.cells);
-      out.push({ kind: "table", markdown: toMarkdownTable(rows), page, rows: rows.length });
-      i += run;
+    // Bullet glyph in its own cell = list item, not a two-column table.
+    if (lines[i].cells.length >= 2 && BULLET.test(lines[i].cells[0].text)) {
+      out.push({ kind: "paragraph", text: "- " + lines[i].cells.slice(1).map((c) => c.text).join(" "), page });
+      i++;
+      continue;
+    }
+    const table = collectTable(lines, i);
+    if (table) {
+      out.push({ kind: "table", markdown: toMarkdownTable(table.rows), page, rows: table.rows.length });
+      i += table.consumed;
       continue;
     }
     const line = lines[i];
@@ -85,9 +96,10 @@ function buildLines(words: Word[]): Line[] {
 }
 
 /** Words separated by a gap much wider than a space belong to different cells. */
-function splitCells(words: Word[]): string[] {
-  const cells: string[] = [];
+function splitCells(words: Word[]): Cell[] {
+  const cells: Cell[] = [];
   let cur = "";
+  let curX = words[0]?.x ?? 0;
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (i > 0) {
@@ -95,28 +107,73 @@ function splitCells(words: Word[]): string[] {
       const gap = w.x - (prev.x + prev.w);
       const spaceWidth = Math.max(2.5, prev.h * 0.3);
       if (gap > spaceWidth * 3.2) {
-        cells.push(cur.trim());
+        cells.push({ text: cur.trim(), x: curX });
         cur = "";
+        curX = w.x;
       } else if (gap > spaceWidth * 0.3) {
         cur += " ";
       }
     }
     cur += w.text;
   }
-  if (cur.trim()) cells.push(cur.trim());
+  if (cur.trim()) cells.push({ text: cur.trim(), x: curX });
   return cells;
 }
 
-function tableRunLength(lines: Line[], start: number): number {
+/**
+ * A table starts at a line with >= 2 cells; its cell x-positions define the columns.
+ * Following lines belong to the table while every cell sits under a known column.
+ * Lines are then grouped into rows by vertical gap, because a wrapped or vertically
+ * centred cell puts one logical row across several text lines (and the row label is
+ * often on the *middle* line). Needs >= 2 rows to count as a table.
+ */
+function collectTable(lines: Line[], start: number): { rows: string[][]; consumed: number } | null {
   const first = lines[start];
-  if (first.cells.length < 2) return 0;
-  let n = 1;
-  for (let j = start + 1; j < lines.length; j++) {
-    const c = lines[j].cells.length;
-    if (c < 2 || Math.abs(c - first.cells.length) > 1) break;
-    n++;
+  if (first.cells.length < 2 || BULLET.test(first.cells[0].text)) return null;
+  const colX = first.cells.map((c) => c.x);
+  const tol = Math.max(6, first.fontSize * 1.2);
+  const colOf = (x: number) => {
+    const k = colX.findIndex((cx) => Math.abs(cx - x) <= tol);
+    return k;
+  };
+
+  const member: Line[] = [first];
+  let j = start + 1;
+  for (; j < lines.length; j++) {
+    const l = lines[j];
+    if (BULLET.test(l.cells[0]?.text ?? "")) break;
+    if (l.fontSize > first.fontSize * 1.3) break; // a heading ends the table
+    if (!l.cells.every((c) => colOf(c.x) >= 0)) break;
+    if (l.cells.length === 1 && colOf(l.cells[0].x) === 0 && estimateRowGap(member[member.length - 1], l, first.fontSize) > 2.5) break;
+    member.push(l);
   }
-  return n;
+
+  // Group into rows: a vertical gap clearly larger than line spacing starts a new row,
+  // as does a second column-0 label landing in a row that already has one.
+  const rows: string[][] = [];
+  let cur: string[] | null = null;
+  for (let k = 0; k < member.length; k++) {
+    const l = member[k];
+    const gap = k === 0 ? Infinity : estimateRowGap(member[k - 1], l, first.fontSize);
+    const hasLabel = l.cells.some((c) => colOf(c.x) === 0);
+    const curHasLabel = cur ? cur[0] !== "" : false;
+    if (!cur || gap > 1.45 || (hasLabel && curHasLabel)) {
+      cur = Array(colX.length).fill("");
+      rows.push(cur);
+    }
+    for (const c of l.cells) {
+      const col = colOf(c.x);
+      cur[col] = (cur[col] + " " + c.text).trim();
+    }
+  }
+  const nonEmpty = rows.filter((r) => r.some((c) => c));
+  if (nonEmpty.length < 2) return null;
+  return { rows: nonEmpty, consumed: member.length };
+}
+
+/** Vertical distance between two lines in units of font size. */
+function estimateRowGap(a: Line, b: Line, fontSize: number): number {
+  return Math.abs(a.y - b.y) / Math.max(fontSize, 1);
 }
 
 function toMarkdownTable(rows: string[][]): string {
@@ -136,6 +193,10 @@ function mergeParagraphs(blocks: Block[]): Block[] {
   const out: Block[] = [];
   for (const b of blocks) {
     const prev = out[out.length - 1];
+    if (b.kind === "heading" && prev?.kind === "heading" && prev.page === b.page) {
+      prev.text += " " + b.text;
+      continue;
+    }
     if (
       b.kind === "paragraph" &&
       prev?.kind === "paragraph" &&

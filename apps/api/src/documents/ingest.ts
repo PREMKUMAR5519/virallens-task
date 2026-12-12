@@ -73,6 +73,7 @@ async function summarise(title: string, chunks: string[]): Promise<string> {
     const out = await generateText(
       "You summarise documents for someone who has not read them. Write 2-3 plain sentences: what kind of document it is, what it covers, and anything notable (dates, parties, amounts). Only state what the excerpts show. No preamble.",
       `Document title: ${title}\n\nExcerpts:\n${sample}`,
+      { model: config.summaryModel },
     );
     return out.trim();
   } catch {

@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, type ThinkingConfig } from "@google/genai";
 import { config } from "./config.js";
 
 export const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
@@ -37,12 +37,22 @@ export async function embedQuery(text: string): Promise<number[]> {
   return v;
 }
 
-export async function generateText(system: string, user: string, temperature = 0.2): Promise<string> {
+/**
+ * Gemini 3.x "thinks" by default, which adds 20-30s of latency per answer. For grounded
+ * extraction from supplied sources that buys nothing, so we turn it down. The lite models
+ * reject thinkingBudget and want thinkingLevel instead.
+ */
+function thinkingFor(model: string): ThinkingConfig {
+  return /lite/.test(model) ? { thinkingLevel: ThinkingLevel.MINIMAL } : { thinkingBudget: 0 };
+}
+
+export async function generateText(system: string, user: string, opts: { model?: string; temperature?: number } = {}): Promise<string> {
+  const model = opts.model ?? config.chatModel;
   const res = await withRetry(() =>
     ai.models.generateContent({
-      model: config.chatModel,
+      model,
       contents: user,
-      config: { systemInstruction: system, temperature },
+      config: { systemInstruction: system, temperature: opts.temperature ?? 0.2, thinkingConfig: thinkingFor(model) },
     }),
   );
   return res.text ?? "";
@@ -53,7 +63,7 @@ export async function* streamText(system: string, user: string, temperature = 0.
     ai.models.generateContentStream({
       model: config.chatModel,
       contents: user,
-      config: { systemInstruction: system, temperature },
+      config: { systemInstruction: system, temperature, thinkingConfig: thinkingFor(config.chatModel) },
     }),
   );
   for await (const chunk of stream) {
