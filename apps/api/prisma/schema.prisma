@@ -45,6 +45,8 @@ model Document {
   version     Int            @default(1)
   pageCount   Int?
   chunkCount  Int            @default(0)
+  /// Total rows across all tables found at ingestion; lets "how many X are listed" be answered honestly.
+  tableRows   Int            @default(0)
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
   chunks      Chunk[]

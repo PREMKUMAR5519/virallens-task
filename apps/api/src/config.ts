@@ -22,7 +22,7 @@ export const config = {
   uploadDir: process.env.UPLOAD_DIR ?? "./uploads",
   maxUploadBytes: Number(process.env.MAX_UPLOAD_MB ?? 25) * 1024 * 1024,
   /** Cosine similarity below this is treated as "nothing relevant found". */
-  minRetrievalScore: Number(process.env.RETRIEVAL_MIN_SCORE ?? 0.55),
+  minRetrievalScore: Number(process.env.RETRIEVAL_MIN_SCORE ?? 0.5),
   topK: Number(process.env.RETRIEVAL_TOP_K ?? 8),
   isProd: process.env.NODE_ENV === "production",
 };

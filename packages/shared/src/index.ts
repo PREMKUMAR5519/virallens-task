@@ -1,7 +1,7 @@
 // Types shared between the Express API and the Next.js UI.
 
 export type DocumentStatus = "PROCESSING" | "READY" | "FAILED";
-export type ChunkKind = "TEXT" | "TABLE";
+export type ChunkKind = "TEXT" | "TABLE" | "OVERVIEW";
 
 export interface UserDto {
   id: string;
@@ -20,6 +20,7 @@ export interface DocumentDto {
   version: number;
   pageCount: number | null;
   chunkCount: number;
+  tableRows: number;
   createdAt: string;
   updatedAt: string;
 }

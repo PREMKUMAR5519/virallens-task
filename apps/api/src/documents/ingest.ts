@@ -22,8 +22,9 @@ export async function ingestDocument(documentId: string, userId: string, type: s
     const drafts = chunkBlocks(parsed.blocks);
     if (drafts.length === 0) throw new Error("No readable text found. Scanned PDFs need OCR, which isn't supported yet.");
 
+    const tableRows = parsed.blocks.reduce((n, b) => (b.kind === "table" ? n + b.rows : n), 0);
     const vectors = await embedDocuments(drafts.map((d) => d.content));
-    const summary = await summarise(doc.title, drafts.map((d) => d.content));
+    const summary = await summarise(doc.title, drafts.map((d) => d.content), { pages: parsed.pageCount, tableRows });
 
     await prisma.$transaction(async (tx) => {
       // Insert new-version chunks first; until the version flips, retrieval still sees the old ones.
@@ -36,7 +37,7 @@ export async function ingestDocument(documentId: string, userId: string, type: s
       }
       await tx.document.update({
         where: { id: documentId },
-        data: { status: "READY", error: null, version: newVersion, summary, pageCount: parsed.pageCount, chunkCount: drafts.length },
+        data: { status: "READY", error: null, version: newVersion, summary, pageCount: parsed.pageCount, chunkCount: drafts.length, tableRows },
       });
       // Old version is gone the moment the new one is live.
       await tx.chunk.deleteMany({ where: { documentId, userId, version: { lt: newVersion } } });
@@ -63,7 +64,7 @@ function friendlyError(e: unknown): string {
   return raw.slice(0, 500);
 }
 
-async function summarise(title: string, chunks: string[]): Promise<string> {
+async function summarise(title: string, chunks: string[], stats: { pages: number | null; tableRows: number }): Promise<string> {
   // Sample from across the document, not just the start, so a long report's summary isn't just its cover page.
   const budget = 12000;
   const step = Math.max(1, Math.floor(chunks.length / 12));
@@ -71,8 +72,8 @@ async function summarise(title: string, chunks: string[]): Promise<string> {
   for (let i = 0; i < chunks.length && sample.length < budget; i += step) sample += chunks[i].slice(0, 1200) + "\n---\n";
   try {
     const out = await generateText(
-      "You summarise documents for someone who has not read them. Write 2-3 plain sentences: what kind of document it is, what it covers, and anything notable (dates, parties, amounts). Only state what the excerpts show. No preamble.",
-      `Document title: ${title}\n\nExcerpts:\n${sample}`,
+      "You summarise documents for someone who has not read them. Write 2-3 plain sentences: what kind of document it is, what it covers, and anything notable (dates, parties, amounts). If the document is mainly a list or table, say what each row represents. Only state what the excerpts show; do not guess totals. No preamble.",
+      `Document title: ${title}\nStats: ${stats.pages ?? "?"} pages, ${stats.tableRows} table rows in total.\n\nExcerpts:\n${sample}`,
       { model: config.summaryModel },
     );
     return out.trim();

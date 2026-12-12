@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "dotenv -e ../../.env -- prisma migrate deploy",
-    "prisma:dev": "dotenv -e ../../.env -- prisma migrate dev"
+    "prisma:dev": "dotenv -e ../../.env -- prisma migrate dev",
+    "reingest": "tsx scripts/reingest.ts"
   },
   "dependencies": {
     "@docchat/shared": "workspace:*",

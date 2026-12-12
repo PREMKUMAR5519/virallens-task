@@ -28,6 +28,7 @@ export function toDto(d: Document): DocumentDto {
     version: d.version,
     pageCount: d.pageCount,
     chunkCount: d.chunkCount,
+    tableRows: d.tableRows,
     createdAt: d.createdAt.toISOString(),
     updatedAt: d.updatedAt.toISOString(),
   };
