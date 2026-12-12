@@ -1,0 +1,27 @@
+import path from "node:path";
+import dotenv from "dotenv";
+
+// One .env at the repo root serves both apps in dev; in Docker the env comes from compose.
+dotenv.config({ path: [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../../.env")] });
+
+function required(name: string): string {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing required env var ${name} (see .env.example)`);
+  return v;
+}
+
+export const config = {
+  port: Number(process.env.API_PORT ?? 4000),
+  webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
+  jwtSecret: required("JWT_SECRET"),
+  geminiApiKey: required("GEMINI_API_KEY"),
+  chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-2.5-flash",
+  embedModel: process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001",
+  embedDimensions: Number(process.env.EMBED_DIMENSIONS ?? 768),
+  uploadDir: process.env.UPLOAD_DIR ?? "./uploads",
+  maxUploadBytes: Number(process.env.MAX_UPLOAD_MB ?? 25) * 1024 * 1024,
+  /** Cosine similarity below this is treated as "nothing relevant found". */
+  minRetrievalScore: Number(process.env.RETRIEVAL_MIN_SCORE ?? 0.45),
+  topK: Number(process.env.RETRIEVAL_TOP_K ?? 8),
+  isProd: process.env.NODE_ENV === "production",
+};

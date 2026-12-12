@@ -1,0 +1,104 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { Prisma } from "@prisma/client";
+import { prisma } from "../db.js";
+import { config } from "../config.js";
+import { embedDocuments, generateText, toVectorLiteral } from "../gemini.js";
+import { parseFile } from "./parse/index.js";
+import { chunkBlocks } from "./chunk.js";
+
+/**
+ * Parse -> chunk -> embed -> summarise, then atomically swap the new version in.
+ * Runs in the background after the upload request has already returned 202.
+ * `userId` is passed explicitly so every write is scoped to the owner.
+ */
+export async function ingestDocument(documentId: string, userId: string, type: string, buffer: Buffer): Promise<void> {
+  const doc = await prisma.document.findFirst({ where: { id: documentId, userId } });
+  if (!doc) return;
+  const newVersion = doc.version + 1;
+
+  try {
+    const parsed = await parseFile(type, buffer);
+    const drafts = chunkBlocks(parsed.blocks);
+    if (drafts.length === 0) throw new Error("No readable text found. Scanned PDFs need OCR, which isn't supported yet.");
+
+    const vectors = await embedDocuments(drafts.map((d) => d.content));
+    const summary = await summarise(doc.title, drafts.map((d) => d.content));
+
+    await prisma.$transaction(async (tx) => {
+      // Insert new-version chunks first; until the version flips, retrieval still sees the old ones.
+      for (let i = 0; i < drafts.length; i++) {
+        const d = drafts[i];
+        await tx.$executeRaw`
+          INSERT INTO "Chunk" ("id","documentId","userId","version","ordinal","page","kind","content","tokenCount","embedding")
+          VALUES (${cuid()}, ${documentId}, ${userId}, ${newVersion}, ${d.ordinal}, ${d.page}, ${d.kind}::"ChunkKind",
+                  ${d.content}, ${d.tokenCount}, ${toVectorLiteral(vectors[i])}::vector)`;
+      }
+      await tx.document.update({
+        where: { id: documentId },
+        data: { status: "READY", error: null, version: newVersion, summary, pageCount: parsed.pageCount, chunkCount: drafts.length },
+      });
+      // Old version is gone the moment the new one is live.
+      await tx.chunk.deleteMany({ where: { documentId, userId, version: { lt: newVersion } } });
+    });
+  } catch (e) {
+    const message = friendlyError(e);
+    await prisma.document.update({
+      where: { id: documentId },
+      // If this was a re-upload, the previous version stays READY and queryable.
+      data: doc.chunkCount > 0 ? { status: "READY", error: `Re-upload failed: ${message}` } : { status: "FAILED", error: message },
+    });
+  }
+}
+
+/** Gemini errors arrive as a JSON blob in .message; surface just the human sentence. */
+function friendlyError(e: unknown): string {
+  const raw = (e as Error)?.message ?? String(e);
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: string } };
+    if (parsed.error?.message) return parsed.error.message;
+  } catch {
+    /* not JSON */
+  }
+  return raw.slice(0, 500);
+}
+
+async function summarise(title: string, chunks: string[]): Promise<string> {
+  // Sample from across the document, not just the start, so a long report's summary isn't just its cover page.
+  const budget = 12000;
+  const step = Math.max(1, Math.floor(chunks.length / 12));
+  let sample = "";
+  for (let i = 0; i < chunks.length && sample.length < budget; i += step) sample += chunks[i].slice(0, 1200) + "\n---\n";
+  try {
+    const out = await generateText(
+      "You summarise documents for someone who has not read them. Write 2-3 plain sentences: what kind of document it is, what it covers, and anything notable (dates, parties, amounts). Only state what the excerpts show. No preamble.",
+      `Document title: ${title}\n\nExcerpts:\n${sample}`,
+    );
+    return out.trim();
+  } catch {
+    return "";
+  }
+}
+
+export async function removeStoredFile(storagePath: string) {
+  try {
+    await fs.unlink(storagePath);
+  } catch {
+    /* already gone */
+  }
+}
+
+export function storagePathFor(userId: string, documentId: string, ext: string) {
+  return path.join(config.uploadDir, userId, `${documentId}.${ext}`);
+}
+
+export async function writeStoredFile(p: string, buffer: Buffer) {
+  await fs.mkdir(path.dirname(p), { recursive: true });
+  await fs.writeFile(p, buffer);
+}
+
+function cuid() {
+  return "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+}
+
+export type { Prisma };
