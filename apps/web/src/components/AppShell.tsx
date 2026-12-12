@@ -63,7 +63,12 @@ export function AppShell() {
     });
   }, [documents]);
 
-  if (!user) return <div className="flex h-screen items-center justify-center text-[var(--faint)]">Loading…</div>;
+  if (!user)
+    return (
+      <div className="flex h-screen items-center justify-center" role="status" aria-label="Loading">
+        <span className="spinner" />
+      </div>
+    );
 
   // Window-level drag-and-drop: dropping a file anywhere uploads it. Depth counter avoids
   // flicker as the cursor crosses child elements.
@@ -137,7 +142,11 @@ export function AppShell() {
             <div className="scrollbar-thin max-h-[30vh] overflow-y-auto">
               {conversations.length === 0 && <p className="px-3 py-1 text-[12px] text-[var(--faint)]">Nothing yet.</p>}
               {conversations.map((c) => (
-                <div key={c.id} className={`rail-item group ${activeConversation === c.id ? "active" : ""}`} style={{ padding: "7px 12px" }}>
+                <div
+                  key={c.id}
+                  className={`rail-item rail-card group ${activeConversation === c.id ? "active" : ""}`}
+                  style={{ padding: "7px 12px" }}
+                >
                   <button
                     className="min-w-0 flex-1 truncate text-left"
                     onClick={() => {

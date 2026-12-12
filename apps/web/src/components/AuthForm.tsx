@@ -41,7 +41,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <div className="mx-auto flex min-h-screen w-full max-w-[380px] flex-col justify-center px-6 py-24">
         <h1 className="text-[32px] font-[550] leading-tight tracking-[-1px]">{isLogin ? "Welcome back" : "Create your account"}</h1>
         <p className="mt-3 text-[14px] leading-relaxed text-[var(--muted)]">
-          {isLogin ? "Sign in to ask your documents anything." : "Your documents stay private to you. Every answer cites its source."}
+          {isLogin ? "Sign in to ask your documents." : "Your documents stay private to you."}
         </p>
 
         <form onSubmit={submit} className="mt-10 space-y-5" noValidate={false}>
