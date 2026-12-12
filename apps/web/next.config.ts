@@ -5,7 +5,8 @@ import type { NextConfig } from "next";
 const api = process.env.API_INTERNAL_URL ?? "http://localhost:4000";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
+  // Standalone output is only needed for the Docker image; on Windows the trace step needs symlink rights.
+  output: process.env.NEXT_STANDALONE === "1" ? "standalone" : undefined,
   transpilePackages: ["@docchat/shared"],
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${api}/api/:path*` }];

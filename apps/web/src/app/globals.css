@@ -10,3 +10,17 @@
 }
 html, body { height: 100%; }
 body { background: var(--bg); color: var(--text); }
+
+/* Markdown inside chat bubbles and the source panel */
+.prose-chat p { margin: 0 0 0.6em; }
+.prose-chat p:last-child { margin-bottom: 0; }
+.prose-chat ul, .prose-chat ol { margin: 0.4em 0 0.6em 1.25em; }
+.prose-chat ul { list-style: disc; }
+.prose-chat ol { list-style: decimal; }
+.prose-chat li { margin: 0.15em 0; }
+.prose-chat strong { font-weight: 600; }
+.prose-chat code { background: rgba(255,255,255,0.08); padding: 0 0.3em; border-radius: 4px; font-size: 0.9em; }
+.prose-chat table { border-collapse: collapse; }
+.prose-chat th, .prose-chat td { border: 1px solid var(--border); padding: 0.25em 0.6em; text-align: left; vertical-align: top; }
+.prose-chat th { background: rgba(255,255,255,0.05); font-weight: 600; }
+.prose-chat h1, .prose-chat h2, .prose-chat h3 { font-weight: 600; margin: 0.6em 0 0.3em; }

@@ -11,3 +11,4 @@ uploads/
 .turbo/
 coverage/
 apps/api/prisma/generated/
+*.tsbuildinfo
