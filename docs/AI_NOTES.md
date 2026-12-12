@@ -34,3 +34,25 @@ had passed; only using the product like a reviewer would surfaced it. Fixes that
 
 Lesson: when the limiting factor is an external quota, test with the real volume of a real
 session before calling anything done.
+
+### 3. A crash the AI's "senior review" did not find, but its own tests did
+When asked to review the project as a senior engineer, Claude listed plausible hardening items
+(rate limits, headers, orphaned rows) and fixed them. None of that found the real bug. It surfaced
+only when Claude wrote the end-to-end suite: the delete test ran while a previous test's document
+was still being indexed in the background. Ingestion finished, tried to update a row that no longer
+existed, threw inside its *own error handler*, and the unhandled rejection took the whole API down.
+
+Fixes: the ingestion failure path uses `updateMany` and never throws; fire-and-forget calls carry a
+`.catch`; a process-level `unhandledRejection` logger. The test suite now passes against both the
+dev servers and the Docker stack.
+
+Lesson: a code-reading review, human or AI, finds what it expects to find. A test that drives the
+real system in an awkward order finds what nobody expected. Write the second kind first.
+
+## Prompts that mattered
+- The brief's six user quotes were pasted into `CLAUDE.md` as non-negotiables, so every later
+  prompt was checked against them without being repeated.
+- "Answer is not proper, tune it even more" (on a hedged count) led to deterministic table stats,
+  full-read mode for small corpora and the "list first, then total" prompt rule.
+- "Test this project completely, review it as a senior developer / recruiter" produced the e2e
+  suite and entry 3 above.

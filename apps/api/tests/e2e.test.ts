@@ -7,12 +7,16 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { NOT_FOUND_ANSWER, type ChatEvent, type DocumentDto } from "@docchat/shared";
 import "../src/config.js"; // loads the root .env
 import { prisma } from "../src/db.js";
 
 const BASE = process.env.API_URL ?? "http://localhost:4000";
 const run = Date.now().toString(36);
+// File-system assertions only make sense when the API stores uploads on this machine. Against the
+// Docker stack the files live in a container volume, so those checks are skipped (DB checks still run).
+const localFiles = (p: string) => fs.existsSync(path.dirname(p));
 
 class Client {
   cookie = "";
@@ -79,7 +83,14 @@ before(async () => {
 });
 
 after(async () => {
-  // Clean up the throwaway users (cascades to documents, chunks, conversations).
+  // Delete leftover documents through the API first so their files are unlinked (a failed run
+  // would otherwise leave orphan files behind), then drop the throwaway users (rows cascade).
+  for (const c of [alice, bob]) {
+    if (!c.cookie) continue;
+    const res = await c.req("/api/documents");
+    if (!res.ok) continue;
+    for (const d of (await res.json()) as DocumentDto[]) await c.req(`/api/documents/${d.id}`, { method: "DELETE" });
+  }
   await prisma.user.deleteMany({ where: { email: { endsWith: `-${run}@e2e.test` } } });
   await prisma.$disconnect();
 });
@@ -176,7 +187,7 @@ test("versioning: a re-upload replaces the old version everywhere", async () => 
   const after = await prisma.chunk.findMany({ where: { documentId: policyDoc.id }, select: { id: true, version: true } });
   assert.ok(after.length > 0 && after.every((c) => c.version === 2), "only version-2 chunks remain");
   assert.ok(!before.some((b) => after.some((a) => a.id === b.id)), "old chunk rows are gone");
-  assert.equal(fs.existsSync(oldPath), false, "old file removed from disk");
+  if (localFiles(oldPath)) assert.equal(fs.existsSync(oldPath), false, "old file removed from disk");
 
   const r = await alice.ask("What is the refund window and what does the Team plan cost now?");
   const done = r.events.find((e) => e.type === "done");
@@ -187,10 +198,12 @@ test("versioning: a re-upload replaces the old version everywhere", async () => 
 });
 
 test("delete: document, chunks and file are really gone", async () => {
-  const path = (await prisma.document.findUnique({ where: { id: policyDoc.id } }))!.storagePath;
-  assert.equal(fs.existsSync(path), true);
+  const stored = (await prisma.document.findUnique({ where: { id: policyDoc.id } }))!.storagePath;
+  const checkFiles = localFiles(stored);
+  if (checkFiles) assert.equal(fs.existsSync(stored), true);
   assert.equal((await alice.req(`/api/documents/${policyDoc.id}`, { method: "DELETE" })).status, 204);
   assert.equal((await alice.req(`/api/documents/${policyDoc.id}`)).status, 404);
   assert.equal(await prisma.chunk.count({ where: { documentId: policyDoc.id } }), 0);
-  assert.equal(fs.existsSync(path), false);
+  assert.equal(await prisma.document.count({ where: { id: policyDoc.id } }), 0);
+  if (checkFiles) assert.equal(fs.existsSync(stored), false);
 });
