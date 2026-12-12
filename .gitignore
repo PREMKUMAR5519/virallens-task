@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.next/
+out/
+.env
+.env.*
+!.env.example
+uploads/
+*.log
+.DS_Store
+.turbo/
+coverage/
+apps/api/prisma/generated/
