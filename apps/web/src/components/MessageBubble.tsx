@@ -29,7 +29,7 @@ export function MessageBubble({ message, streaming, onCite, activeCitation }: Pr
 
   return (
     <div className="mb-7 px-2">
-      <span className="text-[11px] font-semibold text-[#888]">DocChat</span>
+      <span className="text-[11px] font-semibold text-[#888]">Dogear</span>
       <div className="prose-chat mt-1">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}

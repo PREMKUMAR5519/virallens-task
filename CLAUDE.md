@@ -1,4 +1,4 @@
-# DocChat — working agreement for AI assistants
+# Dogear — working agreement for AI assistants
 
 Take-home for ViralLens: "Chat With Your Documents" (RAG). TypeScript monorepo:
 `apps/web` (Next.js + Tailwind), `apps/api` (Express), `packages/shared` (types).

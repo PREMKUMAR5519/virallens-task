@@ -7,6 +7,7 @@ import { api, ApiError } from "@/lib/api";
 import { DocumentList } from "./DocumentList";
 import { Chat, type ChatHandle } from "./Chat";
 import { SourcePanel } from "./SourcePanel";
+import { useUploader } from "@/lib/useUploader";
 
 export function AppShell() {
   const router = useRouter();
@@ -18,6 +19,8 @@ export function AppShell() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [citation, setCitation] = useState<Citation | null>(null);
   const [railOpen, setRailOpen] = useState(true);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -26,6 +29,8 @@ export function AppShell() {
       if (e instanceof ApiError && e.status === 401) router.replace("/login");
     }
   }, [router]);
+
+  const uploader = useUploader(refresh);
 
   const refreshConversations = useCallback(() => {
     api.conversations().then(setConversations).catch(() => {});
@@ -60,12 +65,45 @@ export function AppShell() {
 
   if (!user) return <div className="flex h-screen items-center justify-center text-[var(--faint)]">Loading…</div>;
 
+  // Window-level drag-and-drop: dropping a file anywhere uploads it. Depth counter avoids
+  // flicker as the cursor crosses child elements.
+  const dragProps = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes("Files")) return;
+      e.preventDefault();
+      dragDepth.current++;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+    },
+    onDragLeave: () => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (!railOpen) setRailOpen(true);
+      void uploader.upload(e.dataTransfer.files);
+    },
+  };
+
   return (
-    <div className="flex h-screen">
+    <div className="relative flex h-screen" {...dragProps}>
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/80">
+          <div className="rounded-[20px] border-2 border-dashed border-[#242424] px-10 py-8 text-center">
+            <div className="text-[18px] font-semibold">Drop to upload</div>
+            <div className="mt-1 text-[12px] text-[var(--muted)]">PDF, DOCX, TXT, MD or CSV · indexed privately for your account</div>
+          </div>
+        </div>
+      )}
       {railOpen && (
         <aside className="flex w-[260px] shrink-0 flex-col border-r border-[#f0f0f0] bg-[var(--rail)] px-[14px] pb-4 pt-[22px]" aria-label="Workspace">
           <div className="flex items-center justify-between px-[10px] pb-[18px] text-[14px] font-semibold">
-            <span>DocChat</span>
+            <span>Dogear</span>
             <button onClick={() => setRailOpen(false)} aria-label="Collapse sidebar" className="px-2 text-[19px] text-[var(--muted)]">☰</button>
           </div>
           <button
@@ -91,6 +129,7 @@ export function AppShell() {
               })
             }
             onChanged={refresh}
+            uploader={uploader}
           />
 
           <div className="mt-4 flex min-h-0 flex-col">
@@ -135,7 +174,6 @@ export function AppShell() {
             >
               ↪ <span>Sign out</span>
             </button>
-            <small className="px-3 pt-[14px] text-[10px] text-[var(--faint)]">Private workspace · only you can see these files</small>
           </div>
         </aside>
       )}

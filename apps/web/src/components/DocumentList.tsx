@@ -3,40 +3,24 @@
 import { useRef, useState } from "react";
 import type { DocumentDto } from "@docchat/shared";
 import { api, ApiError, formatBytes } from "@/lib/api";
+import { ACCEPT, useUploader } from "@/lib/useUploader";
 
 interface Props {
   documents: DocumentDto[];
   selected: Set<string>;
   onToggle: (id: string) => void;
   onChanged: () => void;
+  uploader: ReturnType<typeof useUploader>;
 }
 
-const ACCEPT = ".pdf,.docx,.txt,.md,.csv";
-
-/** Sidebar section: the user's documents, upload, and per-document actions. */
-export function DocumentList({ documents, selected, onToggle, onChanged }: Props) {
-  const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+/** Sidebar section: drop zone, the user's documents, and per-document actions. */
+export function DocumentList({ documents, selected, onToggle, onChanged, uploader }: Props) {
+  const { upload, uploading, error } = uploader;
+  const [actionError, setActionError] = useState<string | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-
-  async function handleFiles(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    setUploading(true);
-    setError(null);
-    try {
-      if (replaceTarget) await api.upload(files[0], replaceTarget);
-      else for (const f of Array.from(files)) await api.upload(f);
-      onChanged();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Upload failed");
-    } finally {
-      setUploading(false);
-      setReplaceTarget(null);
-      if (fileInput.current) fileInput.current.value = "";
-    }
-  }
 
   function pickFile(replaceId?: string) {
     setReplaceTarget(replaceId ?? null);
@@ -46,33 +30,60 @@ export function DocumentList({ documents, selected, onToggle, onChanged }: Props
     }
   }
 
+  async function onPicked(files: FileList | null) {
+    await upload(files, replaceTarget ?? undefined);
+    setReplaceTarget(null);
+    if (fileInput.current) fileInput.current.value = "";
+  }
+
   async function remove(doc: DocumentDto) {
     if (!window.confirm(`Delete "${doc.title}"? This removes the file, its text and its embeddings permanently.`)) return;
     try {
       await api.deleteDocument(doc.id);
       onChanged();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Delete failed");
+      setActionError(e instanceof ApiError ? e.message : "Delete failed");
     }
   }
 
   return (
     <div className="flex min-h-0 flex-col">
-      <div className="flex items-center justify-between px-3 pb-1 pt-4">
+      <div className="flex items-center justify-between px-3 pb-2 pt-4">
         <span className="text-[10px] tracking-[1.3px] text-[var(--faint)]">DOCUMENTS</span>
-        <button onClick={() => pickFile()} disabled={uploading} className="text-[12px] text-[#555] hover:text-[#222] disabled:opacity-60">
-          {uploading ? "Uploading…" : "+ Upload"}
-        </button>
-        <input ref={fileInput} type="file" accept={ACCEPT} className="hidden" onChange={(e) => handleFiles(e.target.files)} />
+        {documents.length > 0 && <span className="text-[11px] text-[var(--faint)]">{documents.length}</span>}
       </div>
-      {error && <p className="px-3 py-1 text-[12px] text-[var(--red)]">{error}</p>}
+      <input ref={fileInput} type="file" accept={ACCEPT} className="hidden" onChange={(e) => onPicked(e.target.files)} />
+
+      <button
+        type="button"
+        onClick={() => pickFile()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          void upload(e.dataTransfer.files);
+        }}
+        disabled={uploading}
+        className={`dropzone mx-1 mb-2 flex flex-col items-center gap-1 rounded-[14px] border border-dashed px-3 text-center transition-colors ${
+          over ? "border-[#242424] bg-white" : "border-[#d6d6d6] hover:border-[#bdbdbd] hover:bg-white"
+        } ${documents.length === 0 ? "py-6" : "py-3"}`}
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-[#555]">
+          <path d="M12 16V4" />
+          <path d="M7 9l5-5 5 5" />
+          <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+        </svg>
+        <span className="text-[13px] text-[#333]">{uploading ? "Uploading…" : over ? "Drop to upload" : "Drop files here or click to browse"}</span>
+        <span className="text-[11px] text-[var(--faint)]">PDF, DOCX, TXT, MD, CSV · up to 25 MB</span>
+      </button>
+
+      {(error || actionError) && <p className="px-3 py-1 text-[12px] text-[var(--red)]">{error ?? actionError}</p>}
 
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
-        {documents.length === 0 && (
-          <p className="px-3 py-2 text-[12px] leading-relaxed text-[var(--faint)]">
-            No documents yet. Upload a PDF, Word, text, Markdown or CSV file.
-          </p>
-        )}
         {documents.map((d) => {
           const isOpen = expanded === d.id;
           return (

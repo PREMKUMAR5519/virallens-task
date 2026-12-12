@@ -146,17 +146,27 @@ export const Chat = forwardRef<ChatHandle, Props>(function Chat({ documents, sco
             : `${scopeIds.length} selected document${scopeIds.length === 1 ? "" : "s"}`}
         </span>
         {busy ? (
-          <button type="button" onClick={() => abort.current?.abort()} aria-label="Stop" className="h-9 w-9 rounded-full bg-[var(--accent)] text-[13px] text-white">
-            ■
+          <button
+            type="button"
+            onClick={() => abort.current?.abort()}
+            aria-label="Stop generating"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] text-white"
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />
+            </svg>
           </button>
         ) : (
           <button
             type="submit"
             aria-label="Send message"
             disabled={!input.trim() || readyDocs.length === 0}
-            className="h-9 w-9 rounded-full bg-[var(--accent)] text-[24px] leading-none text-white disabled:opacity-30"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] text-white disabled:opacity-30"
           >
-            ↑
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 19V5" />
+              <path d="M5 12l7-7 7 7" />
+            </svg>
           </button>
         )}
       </div>
